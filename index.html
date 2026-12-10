@@ -326,11 +326,11 @@
     <summary>How to play</summary>
     <ol>
       <li>Each player has <b>3 rocks</b>.</li>
-      <li>Each player <b>rolls their own die</b>. The higher roll becomes the <b>middle player</b>. On a tie, you both roll again.</li>
+      <li>To start, each player <b>rolls their own die</b>. The higher roll becomes the <b>middle player</b>. On a tie, you both roll again.</li>
       <li>The middle player drops their first rock on the <b>centre</b>. That rock can never move.</li>
       <li>Take turns dropping your other rocks onto any empty point.</li>
       <li>Once all six are down, tap one of your rocks, then tap any empty point to move it there. The middle player can only move their two outer rocks.</li>
-      <li>Roll again every round. First to <b>10</b> rounds wins the match.</li>
+      <li>Whoever wins a round <b>keeps the middle</b> for the next one, so you only roll once. First to <b>10</b> rounds wins the match.</li>
     </ol>
     <div class="lines-key">
       <div style="background:var(--green-soft)"><svg width="54" height="54" viewBox="0 0 54 54" fill="none" stroke-linecap="round"><rect x="7" y="7" width="40" height="40" stroke="#B9C9BF" stroke-width="1.5"/><path d="M7 27h40M27 7v40" stroke="#1FB86A" stroke-width="3"/><path d="M7 7l40 40M47 7L7 47" stroke="#1FB86A" stroke-width="3"/></svg>Middle wins: across, down or diagonal</div>
@@ -361,6 +361,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var cfg = { mode: 'cpu', level: 'master' };
   var names = { P1: 'You', P2: 'Computer' };
+  var keepMid = null; // last round's winner keeps the middle; dice only decide round 1
   var score, roles, state, rockAt, rockEls, selected, busy, movePlies, roundNo, over, timers = [];
   var roll = null;  // local roll: { dice: {P1,P2}, animating }
   var net = null;   // online connection
@@ -418,7 +419,7 @@
     if (cfg.mode === 'pvp') localStorage.setItem('discororus:name2', b);
     if (cfg.mode === 'online') { startOnline({ type: 'create', name: a }); return; }
     names = cfg.mode === 'cpu' ? { P1: a || 'You', P2: 'Computer' } : { P1: a || 'Player 1', P2: b || 'Player 2' };
-    score = { P1: 0, P2: 0 }; roundNo = 0;
+    score = { P1: 0, P2: 0 }; roundNo = 0; keepMid = null;
     show('game'); $('restartRound').classList.remove('hidden'); banner(null);
     drawPoints(); paintPlayers(); startRound();
   };
@@ -596,6 +597,12 @@
     if (!replay) roundNo++;
     state = D.newRound(); clearRocks(); selected = null; movePlies = 0; over = false; busy = true; roles = null;
     $('boardWrap').className = 'board-wrap';
+    if (keepMid) {
+      // The last round's winner keeps the middle: no roll needed.
+      roles = { M: keepMid, S: other(keepMid) }; roll = null; busy = false;
+      hideOverlay(); render(); maybeCpu();
+      return;
+    }
     paintPlayers();
     setStatus('Round ' + roundNo, 'Roll to see who gets the middle');
     roll = { dice: { P1: null, P2: null }, animating: false };
@@ -686,7 +693,7 @@
     var pl = res.pl, you = isMe(pl);
     var title = matchDone ? (you ? 'You win the match!' : esc(names[pl]) + ' wins the match!') : (you ? 'You win the round' : esc(names[pl]) + ' wins the round');
     showOverlay('<div class="winner-av" style="background:var(--p' + pl.charAt(1) + ')">' + esc((names[pl] || '?').charAt(0).toUpperCase()) + '</div>' +
-      '<h3>' + title + '</h3><p>' + (matchDone ? 'First to ' + TARGET + '. What a game.' : 'Three in a line ' + res.how + '.') + '</p>' +
+      '<h3>' + title + '</h3><p>' + (matchDone ? 'First to ' + TARGET + '. What a game.' : 'Three in a line ' + res.how + '.<br><b>' + (roles.M === pl ? esc(says(pl, 'keep', 'keeps')) : esc(says(pl, 'take', 'takes'))) + ' the middle</b> next round.') + '</p>' +
       '<div class="scoreline"><span class="s1">' + score.P1 + '</span><em>to</em><span class="s2">' + score.P2 + '</span></div>' +
       '<button class="btn wide ' + (matchDone ? 'green' : '') + '" id="nextBtn">' + (matchDone ? 'Play again' : 'Next round') + '</button>');
     $('overlay').dataset.kind = 'end';
@@ -696,11 +703,13 @@
   function endRound(role) {
     var line = D.winningLine(state.board, role);
     var pl = roles[role]; score[pl]++;
+    var matchOver = score[pl] >= TARGET;
+    keepMid = matchOver ? null : pl;
     var res = announceWin(role, line);
     var matchDone = score[pl] >= TARGET;
     later(function () {
       endSheet(res, matchDone, function () {
-        if (matchDone) { score = { P1: 0, P2: 0 }; roundNo = 0; }
+        if (matchDone) { score = { P1: 0, P2: 0 }; roundNo = 0; keepMid = null; }
         startRound();
       });
     }, 1100);
@@ -818,7 +827,7 @@
     var fresh = s.board.every(function (c) { return !c; });
 
     // ---- rolling: each player taps their own die ----
-    if (s.phase === 'rolling' || (s.phase === 'playing' && fresh && net.keys.go !== key)) {
+    if (s.phase === 'rolling' || (s.phase === 'playing' && fresh && !s.kept && net.keys.go !== key)) {
       if (net.keys.roll !== key || $('overlay').dataset.kind !== 'roll') {
         net.keys.roll = key; net.shown = { P1: null, P2: null }; net.tieN = s.tie ? s.tie.n : 0; net.rolling = false;
         clearTimers();
@@ -830,7 +839,7 @@
       syncDice(s, key);
       return;
     }
-    if (s.phase === 'playing' && net.keys.go !== key) { net.keys.go = key; hideOverlay(); }
+    if (s.phase === 'playing' && net.keys.go !== key) { net.keys.go = key; clearTimers(); $('boardWrap').className = 'board-wrap'; hideOverlay(); }
 
     if (over && net.keys.end !== s.seq) {
       net.keys.end = s.seq;

@@ -63,6 +63,7 @@ function createRoom() {
     roles: null,      // { M: 'P1'|'P2', S: ... }
     dice: null,       // { P1: n|null, P2: n|null } — each player rolls their own
     tie: null,        // last tied roll, so both screens can show it
+    lastWinner: null, // the round winner keeps the middle next round
     state: D.newRound(),
     seq: 0,           // bumps on every board change
     lastMove: null,
@@ -75,10 +76,18 @@ function createRoom() {
 
 function startRound(room) {
   room.roundNo++;
-  room.phase = 'rolling';
-  room.roles = null;
-  room.dice = { P1: null, P2: null };
   room.tie = null;
+  if (room.lastWinner) {
+    // The last round's winner keeps the middle. Dice only decide the first round.
+    const mid = room.lastWinner;
+    room.roles = { M: mid, S: mid === 'P1' ? 'P2' : 'P1' };
+    room.phase = 'playing';
+    room.dice = null;
+  } else {
+    room.phase = 'rolling';
+    room.roles = null;
+    room.dice = { P1: null, P2: null };
+  }
   room.state = D.newRound();
   room.lastMove = null;
   room.winLine = null;
@@ -91,7 +100,7 @@ function snapshot(room, slot) {
     type: 'state', code: room.code, you: slot,
     players: { P1: p('P1'), P2: p('P2') },
     score: room.score, roundNo: room.roundNo, target: TARGET,
-    phase: room.phase, roles: room.roles, dice: room.dice, tie: room.tie,
+    phase: room.phase, roles: room.roles, dice: room.dice, tie: room.tie, kept: !!room.roles && !room.dice,
     board: room.state.board, turn: room.state.turn,
     seq: room.seq, lastMove: room.lastMove, winLine: room.winLine,
   };
@@ -165,13 +174,14 @@ function handle(ws, msg) {
       if (w) {
         room.winLine = D.winningLine(room.state.board, w);
         room.score[room.roles[w]]++;
+        room.lastWinner = room.roles[w];
         room.phase = room.score[room.roles[w]] >= TARGET ? 'matchOver' : 'roundOver';
       }
       return broadcast(room);
     }
     case 'next': {
       if (!room) return;
-      if (room.phase === 'matchOver') { room.score = { P1: 0, P2: 0 }; room.roundNo = 0; }
+      if (room.phase === 'matchOver') { room.score = { P1: 0, P2: 0 }; room.roundNo = 0; room.lastWinner = null; }
       else if (room.phase !== 'roundOver') return;
       startRound(room);
       return broadcast(room);

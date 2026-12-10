@@ -100,9 +100,11 @@ function client(port) {
   ok('host reconnects to the same seat and board');
 
   a2.send({ type: 'next' });
-  const s3 = await b.wait((m) => m.type === 'state' && m.phase === 'rolling');
-  assert.strictEqual(s3.roundNo, 2); assert.ok(s3.board.every((c) => c === null));
-  ok('next round starts with a fresh roll');
+  const s3 = await b.wait((m) => m.type === 'state' && m.roundNo === 2);
+  assert.strictEqual(s3.phase, 'playing'); assert.ok(s3.board.every((c) => c === null));
+  assert.strictEqual(s3.roles.M, s.roles[w]); assert.strictEqual(s3.kept, true); assert.strictEqual(s3.dice, null);
+  b.send({ type: 'roll' }); // no rolling once the match is under way
+  ok('next round: the winner keeps the middle, no dice');
 
   console.log(`\n${passed} online tests passed`);
   [a2, b, c3].forEach((c) => c.ws.close());
