@@ -1,0 +1,9 @@
+# Render settings for Discororus (free web service).
+services:
+  - type: web
+    name: discororus
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
