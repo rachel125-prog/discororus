@@ -98,6 +98,16 @@
   .role { font-size: 11px; font-weight: 650; padding: 3px 8px; border-radius: 999px; letter-spacing: .01em; white-space: nowrap; }
   #pl-P1 .role { background: var(--p1-soft); color: var(--p1-dark); } #pl-P2 .role { background: var(--p2-soft); color: var(--p2-dark); }
   .role:empty { visibility: hidden; }
+  /* turn clock: a thin bar that empties over 3 seconds (linear, because it is time) */
+  .clock { height: 4px; border-radius: 999px; background: var(--well); overflow: hidden; opacity: 0; transition: opacity var(--dur-hover) var(--ease-out); }
+  .clock b { display: block; height: 100%; border-radius: inherit; transform-origin: left center; transform: scaleX(1); }
+  #clk-P1 b { background: var(--p1); } #clk-P2 b { background: var(--p2); }
+  .clock.on { opacity: 1; }
+  .clock.hurry b { background: #F0443A; }
+  .toast { position: absolute; left: 50%; top: 14px; z-index: 4; transform: translate(-50%, -6px) scale(.95); opacity: 0; pointer-events: none;
+    background: var(--ink); color: #fff; font-size: 13px; font-weight: 600; padding: 7px 12px; border-radius: 999px; white-space: nowrap;
+    transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out); }
+  .toast.show { opacity: 1; transform: translate(-50%, 0) scale(1); }
   .tray { display: flex; gap: 3px; }
   .tray i { width: 9px; height: 8px; border-radius: 50% 50% 46% 54%; transition: opacity var(--dur-hover), transform var(--dur-pop) var(--ease-out); }
   #pl-P1 .tray i { background: var(--p1); } #pl-P2 .tray i { background: var(--p2); }
@@ -291,15 +301,18 @@
       <div class="pl" id="pl-P1">
         <div class="pl-top"><span class="av" id="av-P1">Y</span><span class="nm" id="nm-P1">You</span><span class="pts" id="pts-P1">0</span></div>
         <div class="pl-bot"><span class="role" id="role-P1"></span><span class="tray" id="tray-P1"><i></i><i></i><i></i></span></div>
+        <div class="clock" id="clk-P1"><b></b></div>
       </div>
       <div class="mid"><b id="roundLabel">Round 1</b><span>· first to 10</span></div>
       <div class="pl" id="pl-P2">
         <div class="pl-top"><span class="av" id="av-P2">C</span><span class="nm" id="nm-P2">Computer</span><span class="pts" id="pts-P2">0</span></div>
         <div class="pl-bot"><span class="role" id="role-P2"></span><span class="tray" id="tray-P2"><i></i><i></i><i></i></span></div>
+        <div class="clock" id="clk-P2"><b></b></div>
       </div>
     </div>
 
     <div class="board-wrap" id="boardWrap">
+      <div class="toast" id="toast"></div>
       <div class="board" id="board">
         <svg viewBox="0 0 100 100" aria-hidden="true">
           <g stroke="var(--line)" stroke-width="1.4" stroke-linecap="round" fill="none">
@@ -330,6 +343,8 @@
       <li>The middle player drops their first rock on the <b>centre</b>. That rock can never move.</li>
       <li>Take turns dropping your other rocks onto any empty point.</li>
       <li>Once all six are down, tap one of your rocks, then tap any empty point to move it there. The middle player can only move their two outer rocks.</li>
+      <li><b>Touch it, move it.</b> Once you pick up a rock, you have to move that one. No changing your mind.</li>
+      <li>You have <b>3 seconds</b> a turn. Run out of time and the game makes a random move for you.</li>
       <li>Whoever wins a round <b>keeps the middle</b> for the next one, so you only roll once. First to <b>10</b> rounds wins the match.</li>
     </ol>
     <div class="lines-key">
@@ -370,6 +385,45 @@
 
   function esc(t) { return String(t).replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }); }
   function clearTimers() { timers.forEach(clearTimeout); timers = []; }
+
+  /* ---- turn clock ---- */
+  var TURN_MS = 3000, clock = { t: [], slot: null };
+  function stopClock() {
+    clock.t.forEach(clearTimeout); clock.t = []; clock.slot = null;
+    ['P1', 'P2'].forEach(function (pl) { var c = $('clk-' + pl); c.classList.remove('on', 'hurry'); });
+  }
+  // Show `slot`'s bar after `delay` ms, emptying over `ms` ms; then call onDone.
+  function runClock(slot, ms, total, delay, onStart, onDone) {
+    stopClock(); clock.slot = slot;
+    clock.t.push(setTimeout(function () {
+      var c = $('clk-' + slot), f = c.firstChild;
+      f.style.transition = 'none'; f.style.transform = 'scaleX(' + Math.min(1, ms / total) + ')';
+      void f.offsetWidth;
+      c.classList.add('on');
+      f.style.transition = 'transform ' + ms + 'ms linear'; f.style.transform = 'scaleX(0)';
+      if (onStart) onStart();
+      clock.t.push(setTimeout(function () { c.classList.add('hurry'); }, Math.max(0, ms - 1000)));
+      if (onDone) clock.t.push(setTimeout(onDone, ms));
+    }, delay || 0));
+  }
+  var toastT;
+  function toast(text) {
+    var t = $('toast'); t.textContent = text; t.classList.add('show');
+    clearTimeout(toastT); toastT = setTimeout(function () { t.classList.remove('show'); }, 1400);
+  }
+  // Local games: start the clock for a person's turn (the computer never needs it).
+  function armLocalClock() {
+    if (online() || over || !roles || busy || isCpu(state.turn)) { stopClock(); return; }
+    runClock(roles[state.turn], TURN_MS, TURN_MS, 0, null, localTimeUp);
+  }
+  function localTimeUp() {
+    if (online() || over || busy || isCpu(state.turn)) return;
+    var moves = D.legalMoves(state).filter(function (m) { return selected === null || m.from === selected; });
+    var m = moves[Math.floor(Math.random() * moves.length)];
+    var pl = roles[state.turn];
+    toast("Time's up! Random move for " + (isMe(pl) ? 'you' : names[pl]));
+    play(m);
+  }
   function later(fn, ms) { var t = setTimeout(fn, ms); timers.push(t); return t; }
   function show(id) { ['setup', 'join', 'game'].forEach(function (k) { $(k).classList.toggle('hidden', k !== id); }); }
   function other(pl) { return pl === 'P1' ? 'P2' : 'P1'; }
@@ -423,7 +477,7 @@
     show('game'); $('restartRound').classList.remove('hidden'); banner(null);
     drawPoints(); paintPlayers(); startRound();
   };
-  $('quitBtn').onclick = function () { clearTimers(); leaveOnline(); cfg.mode = currentTile(); hideOverlay(); show('setup'); };
+  $('quitBtn').onclick = function () { clearTimers(); stopClock(); leaveOnline(); cfg.mode = currentTile(); hideOverlay(); show('setup'); };
   $('restartRound').onclick = function () { if (!online()) { clearTimers(); startRound(true); } };
   function currentTile() { var t = $('modeTiles').querySelector('.on'); return t ? t.dataset.v : 'cpu'; }
 
@@ -529,7 +583,7 @@
       var first = state.turn === 'M' && D.count(state.board, 'M') === 0;
       setStatus(lead, first ? 'Tap the centre to place your first rock' : 'Tap any empty point to place a rock');
     } else {
-      setStatus(lead, selected === null ? 'Tap one of your rocks to pick it up' : 'Now tap an empty point to put it down');
+      setStatus(lead, selected === null ? 'Tap one of your rocks to pick it up' : 'You touched it, now move it to an empty point');
     }
   }
   function setStatus(main, sub, dots) {
@@ -593,14 +647,14 @@
 
   /* ---- local rolling: Player 1 rolls, then Player 2 (or the computer) ---- */
   function startRound(replay) {
-    clearTimers();
+    clearTimers(); stopClock();
     if (!replay) roundNo++;
     state = D.newRound(); clearRocks(); selected = null; movePlies = 0; over = false; busy = true; roles = null;
     $('boardWrap').className = 'board-wrap';
     if (keepMid) {
       // The last round's winner keeps the middle: no roll needed.
       roles = { M: keepMid, S: other(keepMid) }; roll = null; busy = false;
-      hideOverlay(); render(); maybeCpu();
+      hideOverlay(); render(); maybeCpu(); armLocalClock();
       return;
     }
     paintPlayers();
@@ -635,7 +689,7 @@
       roles = { M: mid, S: other(mid) };
       paintPlayers();
       var go = $('goBtn'); go.classList.remove('hidden');
-      go.onclick = function () { hideOverlay(); busy = false; render(); maybeCpu(); };
+      go.onclick = function () { hideOverlay(); busy = false; render(); maybeCpu(); armLocalClock(); };
     });
   }
 
@@ -645,7 +699,10 @@
     var i = +e.currentTarget.dataset.i;
     if (D.phase(state) === 'drop') { tryPlay({ from: null, to: i }); return; }
     if (state.board[i] === state.turn && !(state.turn === 'M' && i === 4)) {
-      selected = selected === i ? null : i; render(); return;
+      if (selected !== null) { if (selected !== i) toast('You touched it, so move that one'); return; } // touch-move
+      selected = i;
+      if (online()) sendNet({ type: 'pick', from: i });
+      render(); return;
     }
     if (selected !== null) tryPlay({ from: selected, to: i });
   }
@@ -655,13 +712,14 @@
     play(m);
   }
   function play(m) {
+    stopClock();
     var mover = state.turn;
     state = D.applyMove(state, m);
     selected = null;
     showMove(m, mover);
     var w = D.winner(state.board);
     if (w) { render(); endRound(w); return; }
-    render(); maybeCpu();
+    render(); maybeCpu(); armLocalClock();
   }
   function maybeCpu() {
     if (over || !isCpu(state.turn)) return;
@@ -676,7 +734,7 @@
 
   /* ================= round end ================= */
   function announceWin(role, line) {
-    over = true; busy = false;
+    over = true; busy = false; stopClock();
     var pl = roles[role];
     var wl = $('winLine'), a = xy(line[0]), b = xy(line[2]);
     wl.setAttribute('x1', a.x); wl.setAttribute('y1', a.y); wl.setAttribute('x2', b.x); wl.setAttribute('y2', b.y);
@@ -817,13 +875,23 @@
       var stepped = !first && s.seq === net.seq + 1 && s.lastMove && prevRoles &&
         sameBoard(D.applyMove(state, s.lastMove).board, s.board);
       if (stepped) showMove(s.lastMove, s.lastMove.by);
+      if (stepped && s.lastMove.timedOut) { var tp = s.roles[s.lastMove.by]; toast("Time's up! Random move for " + (tp === s.you ? 'you' : names[tp])); }
       else { clearRocks(); s.board.forEach(function (c, i) { if (c) addRock(i, s.roles[c], false); }); }
       net.seq = s.seq;
     }
     state = { board: s.board.slice(), turn: s.turn };
-    selected = null; busy = false;
+    selected = s.picked === undefined ? null : s.picked; busy = false;
     over = s.phase === 'roundOver' || s.phase === 'matchOver';
     var key = s.roundNo + ':' + s.score.P1 + ':' + s.score.P2;
+
+    // ---- turn clock: the server keeps time; we just show it ----
+    if (s.phase === 'playing' && s.timeLeft !== null && s.timeLeft !== undefined && s.roles) {
+      var total = s.turnMs || TURN_MS, left = s.timeLeft;
+      runClock(s.roles[s.turn], Math.min(total, left), total, Math.max(0, left - total), function () {
+        // The clock has started: the dice result has had its moment, so close it.
+        if ($('overlay').dataset.kind === 'roll' && net && net.snap === s) { net.keys.go = key; busy = false; hideOverlay(); render(); }
+      }, null);
+    } else stopClock();
     var fresh = s.board.every(function (c) { return !c; });
 
     // ---- rolling: each player taps their own die ----

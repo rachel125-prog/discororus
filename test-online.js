@@ -2,6 +2,8 @@
 const assert = require('assert');
 const WebSocket = require('ws');
 const D = require('./engine.js');
+// A shorter clock keeps the test quick; the game itself uses 3 seconds.
+process.env.DISCO_TURN_MS = '1200'; process.env.DISCO_LEAD_MS = '300';
 const { server } = require('./server.js');
 
 function client(port) {
@@ -105,6 +107,35 @@ function client(port) {
   assert.strictEqual(s3.roles.M, s.roles[w]); assert.strictEqual(s3.kept, true); assert.strictEqual(s3.dice, null);
   b.send({ type: 'roll' }); // no rolling once the match is under way
   ok('next round: the winner keeps the middle, no dice');
+  assert.ok(s3.timeLeft > 1200 && s3.timeLeft <= 1500, 'clock includes a short lead-in: ' + s3.timeLeft);
+
+  // Drop all six rocks, then test touch-move and the clock.
+  const by2 = { P1: a2, P2: b };
+  let t = s3;
+  for (const to of [4, 0, 1, 2, 3, 8]) { // six drops that leave no line
+    const m = { from: null, to }; const q = t.seq;
+    by2[t.roles[t.turn]].send({ type: 'move', from: m.from, to: m.to });
+    t = await b.wait((x) => x.type === 'state' && x.seq > q);
+  }
+  {
+    assert.strictEqual(t.phase, 'playing');
+    const mover = by2[t.roles[t.turn]], st = { board: t.board, turn: t.turn };
+    const froms = [...new Set(D.legalMoves(st).map((m) => m.from))];
+    const pick = froms[0];
+    mover.send({ type: 'pick', from: pick });
+    const p = await b.wait((x) => x.type === 'state' && x.picked === pick);
+    assert.strictEqual(p.picked, pick);
+    const otherMove = D.legalMoves(st).find((m) => m.from !== pick);
+    if (otherMove) {
+      mover.send({ type: 'move', from: otherMove.from, to: otherMove.to });
+      assert.strictEqual((await mover.wait((m) => m.type === 'error')).code, 'touched');
+    }
+    ok('touch-move: once you pick up a rock, you must move that one');
+
+    const out = await b.wait((x) => x.type === 'state' && x.seq > t.seq, 3000);
+    assert.ok(out.lastMove.timedOut); assert.strictEqual(out.lastMove.from, pick);
+    ok('time runs out: the server makes a random move with the picked-up rock');
+  }
 
   console.log(`\n${passed} online tests passed`);
   [a2, b, c3].forEach((c) => c.ws.close());
