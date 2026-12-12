@@ -137,6 +137,15 @@ function client(port) {
     ok('time runs out: the server makes a random move with the picked-up rock');
   }
 
+  // The host's timer choice: 5 seconds is kept, anything else falls back to the default.
+  for (const [ask, want] of [[5000, 5000], [9999, 1200]]) {
+    const h = client(port); await h.open;
+    h.send({ type: 'create', name: 'Host', turnMs: ask });
+    assert.strictEqual((await h.wait((m) => m.type === 'state')).turnMs, want);
+    h.ws.close();
+  }
+  ok('host picks a 5-second clock; odd values are ignored');
+
   console.log(`\n${passed} online tests passed`);
   [a2, b, c3].forEach((c) => c.ws.close());
   server.close(); process.exit(0);

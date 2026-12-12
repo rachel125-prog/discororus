@@ -271,6 +271,16 @@
     </div>
 
     <div class="field">
+      <div class="eyebrow">Turn timer</div>
+      <div class="chips" id="timerChips">
+        <button class="chip" data-v="off">Off</button>
+        <button class="chip" data-v="3">3 sec</button>
+        <button class="chip" data-v="5">5 sec</button>
+      </div>
+      <div class="hint" id="timerHint"></div>
+    </div>
+
+    <div class="field">
       <div class="eyebrow" id="namesLabel">Your name</div>
       <div class="names" id="names">
         <div class="name-wrap"><span class="swatch" style="background:var(--p1)"></span><input id="nameA" class="input" maxlength="16" placeholder="Your name" autocomplete="nickname"></div>
@@ -303,7 +313,7 @@
         <div class="pl-bot"><span class="role" id="role-P1"></span><span class="tray" id="tray-P1"><i></i><i></i><i></i></span></div>
         <div class="clock" id="clk-P1"><b></b></div>
       </div>
-      <div class="mid"><b id="roundLabel">Round 1</b><span>· first to 10</span></div>
+      <div class="mid"><b id="roundLabel">Round 1</b><span id="matchInfo">· first to 10</span></div>
       <div class="pl" id="pl-P2">
         <div class="pl-top"><span class="av" id="av-P2">C</span><span class="nm" id="nm-P2">Computer</span><span class="pts" id="pts-P2">0</span></div>
         <div class="pl-bot"><span class="role" id="role-P2"></span><span class="tray" id="tray-P2"><i></i><i></i><i></i></span></div>
@@ -344,7 +354,7 @@
       <li>Take turns dropping your other rocks onto any empty point.</li>
       <li>Once all six are down, tap one of your rocks, then tap any empty point to move it there. The middle player can only move their two outer rocks.</li>
       <li><b>Touch it, move it.</b> Once you pick up a rock, you have to move that one. No changing your mind.</li>
-      <li>You have <b>3 seconds</b> a turn. Run out of time and the game makes a random move for you.</li>
+      <li>Pick a <b>turn timer</b>: 3 or 5 seconds. Run out of time and the game makes a random move for you. Against the computer you can turn it off.</li>
       <li>Whoever wins a round <b>keeps the middle</b> for the next one, so you only roll once. First to <b>10</b> rounds wins the match.</li>
     </ol>
     <div class="lines-key">
@@ -374,7 +384,12 @@
   ];
 
   var $ = function (id) { return document.getElementById(id); };
-  var cfg = { mode: 'cpu', level: 'master' };
+  // Turn timer: against the computer it can be off; with a friend it's 3 or 5 seconds.
+  var cfg = { mode: 'cpu', level: 'master',
+    timerCpu: localStorage.getItem('discororus:timerCpu') || 'off',
+    timerFriend: localStorage.getItem('discororus:timerFriend') || '3' };
+  function timerKey() { return cfg.mode === 'cpu' ? 'timerCpu' : 'timerFriend'; }
+  var TIMER_HINTS = { off: 'No clock. Take as long as you like.', '3': '3 seconds a turn. Fast and a little chaotic. Run out and you get a random move.', '5': '5 seconds a turn. Run out and you get a random move.' };
   var names = { P1: 'You', P2: 'Computer' };
   var keepMid = null; // last round's winner keeps the middle; dice only decide round 1
   var score, roles, state, rockAt, rockEls, selected, busy, movePlies, roundNo, over, timers = [];
@@ -387,7 +402,8 @@
   function clearTimers() { timers.forEach(clearTimeout); timers = []; }
 
   /* ---- turn clock ---- */
-  var TURN_MS = 3000, clock = { t: [], slot: null };
+  var TURN_MS = 3000, clock = { t: [], slot: null };  // TURN_MS 0 = no timer
+  function showMatchInfo(ms) { $('matchInfo').textContent = '· first to 10' + (ms ? ' · ' + ms / 1000 + 's turns' : ''); }
   function stopClock() {
     clock.t.forEach(clearTimeout); clock.t = []; clock.slot = null;
     ['P1', 'P2'].forEach(function (pl) { var c = $('clk-' + pl); c.classList.remove('on', 'hurry'); });
@@ -413,11 +429,11 @@
   }
   // Local games: start the clock for a person's turn (the computer never needs it).
   function armLocalClock() {
-    if (online() || over || !roles || busy || isCpu(state.turn)) { stopClock(); return; }
+    if (online() || !TURN_MS || over || !roles || busy || isCpu(state.turn)) { stopClock(); return; }
     runClock(roles[state.turn], TURN_MS, TURN_MS, 0, null, localTimeUp);
   }
   function localTimeUp() {
-    if (online() || over || busy || isCpu(state.turn)) return;
+    if (online() || !TURN_MS || over || busy || isCpu(state.turn)) return;
     var moves = D.legalMoves(state).filter(function (m) { return selected === null || m.from === selected; });
     var m = moves[Math.floor(Math.random() * moves.length)];
     var pl = roles[state.turn];
@@ -437,6 +453,10 @@
     });
   }
   pick('modeTiles', 'mode'); pick('levelChips', 'level');
+  $('timerChips').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    cfg[timerKey()] = b.dataset.v; localStorage.setItem('discororus:' + timerKey(), b.dataset.v); syncSetup();
+  });
 
   // Online play needs the game server. On static hosting (e.g. GitHub Pages) it isn't there.
   var serverUp = null;
@@ -457,6 +477,13 @@
     var m = cfg.mode;
     $('levelField').classList.toggle('hidden', m !== 'cpu');
     $('levelHint').textContent = LEVEL_HINTS[cfg.level];
+    if (m !== 'cpu' && cfg.timerFriend === 'off') cfg.timerFriend = '3';
+    var tv = cfg[timerKey()];
+    [].forEach.call($('timerChips').children, function (c) {
+      c.classList.toggle('on', c.dataset.v === tv);
+      c.classList.toggle('hidden', c.dataset.v === 'off' && m !== 'cpu');
+    });
+    $('timerHint').textContent = TIMER_HINTS[tv];
     $('nameBWrap').classList.toggle('hidden', m !== 'pvp');
     $('names').classList.toggle('two', m === 'pvp');
     $('namesLabel').textContent = m === 'pvp' ? 'Player names' : 'Your name';
@@ -471,7 +498,10 @@
     var a = $('nameA').value.trim(), b = $('nameB').value.trim();
     localStorage.setItem('discororus:name', a);
     if (cfg.mode === 'pvp') localStorage.setItem('discororus:name2', b);
-    if (cfg.mode === 'online') { startOnline({ type: 'create', name: a }); return; }
+    if (cfg.mode === 'online') { startOnline({ type: 'create', name: a, turnMs: +cfg.timerFriend * 1000 }); return; }
+    var tv = cfg[timerKey()];
+    TURN_MS = tv === 'off' ? 0 : +tv * 1000;
+    showMatchInfo(TURN_MS);
     names = cfg.mode === 'cpu' ? { P1: a || 'You', P2: 'Computer' } : { P1: a || 'Player 1', P2: b || 'Player 2' };
     score = { P1: 0, P2: 0 }; roundNo = 0; keepMid = null;
     show('game'); $('restartRound').classList.remove('hidden'); banner(null);
@@ -863,6 +893,7 @@
     var first = !net.snap;
     net.snap = s;
     names = { P1: s.players.P1 ? s.players.P1.name : '…', P2: s.players.P2 ? s.players.P2.name : 'Waiting' };
+    if (s.turnMs) showMatchInfo(s.turnMs);
     score = s.score; roundNo = s.roundNo;
     var opp = s.you === 'P1' ? s.players.P2 : s.players.P1;
     banner(opp && !opp.online && s.phase !== 'waiting' ? opp.name + ' lost connection. Waiting for them to come back…' : null);

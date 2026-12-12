@@ -18,7 +18,8 @@ const D = require('./engine.js');
 const PORT = process.env.PORT || 5173;
 const TARGET = 10;
 // Every turn has a short clock. Run out and the server makes a random move for you.
-const TURN_MS = +process.env.DISCO_TURN_MS || 3000;
+const TURN_CHOICES = [3000, 5000];                     // the host picks 3 or 5 seconds
+const TURN_MS = +process.env.DISCO_TURN_MS || 3000;    // default (tests use a shorter one)
 const GRACE_MS = 400;                                  // allowance for network lag
 const LEAD_DICE_MS = +process.env.DISCO_LEAD_MS || 3000; // time to see who won the roll
 const LEAD_KEPT_MS = +process.env.DISCO_LEAD_MS || 1500; // time to see the new round start
@@ -68,6 +69,7 @@ function createRoom() {
     roles: null,      // { M: 'P1'|'P2', S: ... }
     dice: null,       // { P1: n|null, P2: n|null } — each player rolls their own
     tie: null,        // last tied roll, so both screens can show it
+    turnMs: TURN_MS,  // length of each turn's clock
     lastWinner: null, // the round winner keeps the middle next round
     picked: null,     // touch-move: the rock the player to move has picked up
     deadline: null,   // when the current turn's clock runs out
@@ -112,7 +114,7 @@ function snapshot(room, slot) {
     players: { P1: p('P1'), P2: p('P2') },
     score: room.score, roundNo: room.roundNo, target: TARGET,
     phase: room.phase, roles: room.roles, dice: room.dice, tie: room.tie, kept: !!room.roles && !room.dice,
-    picked: room.picked, timeLeft: room.deadline ? Math.max(0, room.deadline - Date.now()) : null, turnMs: TURN_MS,
+    picked: room.picked, timeLeft: room.deadline ? Math.max(0, room.deadline - Date.now()) : null, turnMs: room.turnMs,
     board: room.state.board, turn: room.state.turn,
     seq: room.seq, lastMove: room.lastMove, winLine: room.winLine,
   };
@@ -135,6 +137,7 @@ function handle(ws, msg) {
   switch (msg.type) {
     case 'create': {
       const r = createRoom();
+      if (TURN_CHOICES.includes(msg.turnMs)) r.turnMs = msg.turnMs;
       seat(ws, r, 'P1', cleanName(msg.name, 'Player 1'));
       return broadcast(r);
     }
@@ -237,8 +240,8 @@ function armClock(room, lead) {
   if (room.phase !== 'playing') return;
   const pl = room.players[room.roles[room.state.turn]];
   if (!pl || !pl.ws) return;
-  room.deadline = Date.now() + lead + TURN_MS;
-  room.timer = setTimeout(() => timeUp(room), lead + TURN_MS + GRACE_MS);
+  room.deadline = Date.now() + lead + room.turnMs;
+  room.timer = setTimeout(() => timeUp(room), lead + room.turnMs + GRACE_MS);
 }
 
 // Time's up: a random (not clever) move, using the picked-up rock if there is one.
